@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { clearChatHistory } from "../api/chat";
 import Sidebar from "../components/Sidebar";
 import MessageBubble from "../components/MessageBubble";
 import ChatInput from "../components/ChatInput";
@@ -6,12 +7,18 @@ import ChatHeader from "../components/ChatHeader";
 import { fetchChatHistory, sendChatMessage } from "../api/chat";
 
 export default function ChatPage() {
-
-  //  Dark Mode
   const [darkMode, setDarkMode] = useState(() => {
     return localStorage.getItem("theme") === "dark";
   });
 
+  const [chats, setChats] = useState([]);
+  const [selectedChatId, setSelectedChatId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const bottomRef = useRef();
+
+  // Dark mode toggle
   useEffect(() => {
     if (darkMode) {
       document.documentElement.classList.add("dark");
@@ -22,59 +29,59 @@ export default function ChatPage() {
     }
   }, [darkMode]);
 
-  // Sidebar data
-  const [chats, setChats] = useState([]);
-  const [selectedChatId, setSelectedChatId] = useState(null);
-
-  // Chat messages
-  const [messages, setMessages] = useState([]);
-  const [input, setInput] = useState("");
-  const [loading, setLoading] = useState(false);
-
-  const bottomRef = useRef();
-
-  // FIRST LOAD
+  // Load initial chat
   useEffect(() => {
     loadInitialChat();
   }, []);
 
   const loadInitialChat = async () => {
-    const data = await fetchChatHistory();
+    try {
+      const data = await fetchChatHistory();
 
-    const chatObj = {
-      id: "primary",
-      title: "AI Chat",
-      lastMessage: data.messages?.slice(-1)[0]?.content || "",
-      lastTime: "Now"
-    };
+      const chatObj = {
+        id: "primary",
+        title: "AI Chat",
+        lastMessage: data.messages?.slice(-1)[0]?.content || "",
+        lastTime: "Now",
+      };
 
-    setChats([chatObj]);
-    setSelectedChatId("primary");
-
-    setMessages(data.messages || []);
+      setChats([chatObj]);
+      setSelectedChatId("primary");
+      setMessages(data.messages || []);
+    } catch (err) {
+      console.error("Fetch Chat Error:", err);
+    }
   };
 
   // SEND MESSAGE
   const handleSend = async () => {
     if (!input.trim()) return;
 
-    const msg = input;
+    const userMsg = input;
     setInput("");
     setLoading(true);
 
-    setMessages((prev) => [...prev, { role: "user", content: msg }]);
+    // Show message instantly
+    setMessages((prev) => [...prev, { role: "user", content: userMsg }]);
 
-    const data = await sendChatMessage(msg);
+    try {
+      const data = await sendChatMessage(userMsg);
 
-    setMessages(data.messages || []);
-
-    updateSidebarPreview(data.messages);
+      if (data && data.messages) {
+        setMessages(data.messages);
+        updateSidebarPreview(data.messages);
+      }
+    } catch (err) {
+      console.error("Send Message Error:", err);
+    }
 
     setLoading(false);
   };
 
-  // UPDATE SIDEBAR LAST MESSAGE
+  // ⭐ SAFE updateSidebarPreview FIXED ⭐
   const updateSidebarPreview = (messages) => {
+    if (!Array.isArray(messages) || messages.length === 0) return;
+
     const lastMsg = messages[messages.length - 1];
 
     setChats((prev) =>
@@ -83,22 +90,24 @@ export default function ChatPage() {
           ? {
               ...chat,
               lastMessage: lastMsg?.content || "",
-              lastTime: "Now"
+              lastTime: "Now",
             }
           : chat
       )
     );
   };
 
-  //  NEW CHAT
-  const createNewChat = () => {
+  // ⭐ NEW CHAT FIX — reset backend + reset UI
+  const createNewChat = async () => {
+    await clearChatHistory();
+
     const newChatId = `chat-${Date.now()}`;
 
     const newChat = {
       id: newChatId,
       title: "New Chat",
       lastMessage: "",
-      lastTime: "New"
+      lastTime: "New",
     };
 
     setChats((prev) => [newChat, ...prev]);
@@ -106,15 +115,14 @@ export default function ChatPage() {
     setMessages([]);
   };
 
-  // DELETE CHAT
+  // DELETE CHAT FROM SIDEBAR
   const deleteChat = (chatId) => {
-    const updatedChats = chats.filter((chat) => chat.id !== chatId);
-    setChats(updatedChats);
+    const updated = chats.filter((c) => c.id !== chatId);
+    setChats(updated);
 
-    // If the deleted chat was open → open next one
     if (selectedChatId === chatId) {
-      if (updatedChats.length > 0) {
-        setSelectedChatId(updatedChats[0].id);
+      if (updated.length > 0) {
+        setSelectedChatId(updated[0].id);
         setMessages([]);
       } else {
         setSelectedChatId(null);
@@ -123,44 +131,28 @@ export default function ChatPage() {
     }
   };
 
-  // LOGOUT
-  const handleLogout = () => {
-    localStorage.removeItem("token");
-    window.location.reload();
-  };
-
   return (
     <div className={`flex h-screen ${darkMode ? "bg-gray-900" : "bg-gray-100"}`}>
-
-      {/* Sidebar left */}
+      {/* Sidebar */}
       <Sidebar
         chats={chats}
         selectedChatId={selectedChatId}
         onSelectChat={setSelectedChatId}
         onNewChat={createNewChat}
-        onDeleteChat={deleteChat}   // <-- DELETE CHAT
-        onLogout={handleLogout}
+        onDeleteChat={deleteChat}
         darkMode={darkMode}
       />
 
-      {/* Chat area */}
+      {/* Chat Area */}
       <div className="flex-1 flex flex-col">
+        <ChatHeader darkMode={darkMode} setDarkMode={setDarkMode} />
 
-        <ChatHeader 
-          darkMode={darkMode} 
-          setDarkMode={setDarkMode}  // <-- DARK MODE TOGGLE
-        />
-
-        {/* Messages */}
         <div className="flex-1 overflow-y-auto p-4">
-          {messages.map((m, i) => (
-            <MessageBubble key={i} role={m.role} content={m.content} />
+          {messages.map((msg, index) => (
+            <MessageBubble key={index} role={msg.role} content={msg.content} />
           ))}
 
-          {loading && (
-            <div className="text-gray-500 text-sm">AI is typing...</div>
-          )}
-
+          {loading && <div className="text-gray-500">AI is typing...</div>}
           <div ref={bottomRef} />
         </div>
 
@@ -171,7 +163,6 @@ export default function ChatPage() {
           loading={loading}
           darkMode={darkMode}
         />
-
       </div>
     </div>
   );
